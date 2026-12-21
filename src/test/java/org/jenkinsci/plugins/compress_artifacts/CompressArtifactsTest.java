@@ -27,6 +27,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.endsWith;
 import static org.junit.Assert.assertEquals;
 
+import hudson.EnvVars;
 import hudson.FilePath;
 import hudson.Functions;
 import hudson.Launcher;
@@ -36,6 +37,7 @@ import hudson.model.AbstractBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Run;
 import hudson.remoting.Which;
+import hudson.slaves.DumbSlave;
 import hudson.tasks.ArtifactArchiver;
 import hudson.util.DescribableList;
 
@@ -43,6 +45,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import jenkins.model.ArtifactManagerFactory;
@@ -50,6 +54,7 @@ import jenkins.model.ArtifactManagerFactoryDescriptor;
 import jenkins.model.ArtifactManagerConfiguration;
 import jenkins.model.Jenkins;
 import jenkins.model.WorkspaceWriter;
+import jenkins.security.MasterToSlaveCallable;
 
 import org.apache.commons.io.IOUtils;
 import org.hamcrest.Matchers;
@@ -87,6 +92,35 @@ public class CompressArtifactsTest {
         Run<FreeStyleProject, FreeStyleBuild>.Artifact artifact = artifacts.get(0);
         assertEquals("file.txt", artifact.getFileName());
         assertEquals(7, artifact.getFileSize());
+    }
+
+    @Test @Issue("JENKINS-48493")
+    public void archiveUnicodeNamesFromLegacyCharsetAgent() throws Exception {
+        DumbSlave agent = j.createOnlineSlave(null, new EnvVars("JAVA_TOOL_OPTIONS", "-Dfile.encoding=windows-1252"));
+        assertEquals("windows-1252", agent.getChannel().call(new AgentCharset()));
+
+        String filename = "cite/k\u00e4ytt\u00f6tapakuvaus.html";
+        FreeStyleProject p = j.createFreeStyleProject();
+        p.setAssignedLabel(agent.getSelfLabel());
+        p.getBuildersList().add(new WorkspaceWriter(filename, "content"));
+        p.getPublishersList().add(new ArtifactArchiver("**/*", null, false));
+        FreeStyleBuild build = j.buildAndAssertSuccess(p);
+        assertEquals(agent, build.getBuiltOn());
+
+        List<Run<FreeStyleProject, FreeStyleBuild>.Artifact> artifacts = build.getArtifacts();
+        assertEquals(1, artifacts.size());
+        assertEquals(filename, artifacts.get(0).relativePath);
+        try (InputStream in = build.getArtifactManager().root().child(filename).open()) {
+            assertEquals("content", IOUtils.toString(in, StandardCharsets.UTF_8));
+        }
+    }
+
+    private static final class AgentCharset extends MasterToSlaveCallable<String, RuntimeException> {
+        private static final long serialVersionUID = 1L;
+
+        @Override public String call() {
+            return Charset.defaultCharset().name();
+        }
     }
 
     @Test @Issue("JENKINS-26858")
