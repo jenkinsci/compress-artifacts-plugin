@@ -27,6 +27,7 @@ package org.jenkinsci.plugins.compress_artifacts;
 import hudson.FilePath;
 import hudson.Launcher;
 import hudson.model.BuildListener;
+import hudson.util.io.Archiver;
 import hudson.util.io.ArchiverFactory;
 
 import java.io.File;
@@ -38,6 +39,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -56,6 +58,16 @@ import org.springframework.web.util.UriUtils;
 
 final class ZipStorage extends VirtualFile {
 
+    // ZipFile reads entry names as UTF-8 even when the agent uses a legacy code page.
+    private static final class Utf8ZipFactory extends ArchiverFactory {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Archiver create(OutputStream out, Charset ignored) throws IOException {
+            return ArchiverFactory.ZIP.create(out, StandardCharsets.UTF_8);
+        }
+    }
+
     static VirtualFile root(File archive) {
         return new ZipStorage(archive, "");
     }
@@ -67,7 +79,7 @@ final class ZipStorage extends VirtualFile {
 
         OutputStream os = new FileOutputStream(tempArchive);
         try {
-            workspace.archive(ArchiverFactory.ZIP, os, new FilePath.ExplicitlySpecifiedDirScanner(artifacts));
+            workspace.archive(new Utf8ZipFactory(), os, new FilePath.ExplicitlySpecifiedDirScanner(artifacts));
         } finally {
             os.close();
         }
